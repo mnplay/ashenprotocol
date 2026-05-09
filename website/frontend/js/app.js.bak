@@ -1,0 +1,1124 @@
+const API_BASE = "";
+const DEBOUNCE_MS = 300;
+const MAX_PATTERN_LENGTH = 100;
+const MAX_EXECUTION_TIME = 25000;
+
+let config = null;
+let currentTool = null;
+let currentCategory = null;
+let resultData = null;
+let searchDebounceTimer = null;
+let currentSidebarTab = "tools";
+
+const loadingTexts = [
+  "熵值收敛中...",
+  "正在剥离冗余信息...",
+  "火种熄灭，灰烬沉降。",
+];
+
+function showWelcome() {
+  return new Promise((resolve) => {
+    const welcomeEl = document.getElementById("welcome-screen");
+    welcomeEl.style.display = "flex";
+    setTimeout(resolve, 500);
+  });
+}
+
+function showLoadingSequence() {
+  return new Promise((resolve) => {
+    const textEl = document.getElementById("loading-text");
+    let idx = 0;
+
+    const tick = () => {
+      if (idx >= loadingTexts.length) {
+        clearInterval(interval);
+        resolve();
+        return;
+      }
+      textEl.textContent = loadingTexts[idx];
+      idx++;
+    };
+
+    tick();
+    const interval = setInterval(tick, 800);
+  });
+}
+
+function hideWelcome() {
+  const welcomeEl = document.getElementById("welcome-screen");
+  welcomeEl.style.opacity = "0";
+  setTimeout(() => {
+    welcomeEl.style.display = "none";
+  }, 800);
+}
+
+function showApp() {
+  const appEl = document.getElementById("app-container");
+  appEl.style.display = "grid";
+}
+
+async function loadConfig() {
+  try {
+    const apiKey = getAPIKey();
+    const res = await fetch(`${API_BASE}/api/config`, {
+      headers: {
+        'Authorization': `Bearer ${apiKey}`
+      }
+    });
+    const json = await res.json();
+    
+    if (json.code === 0) {
+      config = json.data;
+      renderCategories();
+      renderToolList();
+    } else {
+      showError("配置加载失败: " + json.message);
+    }
+  } catch (e) {
+    showError("配置加载失败: " + e.message);
+  }
+}
+
+function renderCategories() {
+  const container = document.getElementById("category-tabs");
+  if (!container) return;
+  container.innerHTML = "";
+
+  if (!config || !config.Categories || config.Categories.length <= 1) {
+    container.style.display = "none";
+    return;
+  }
+
+  container.style.display = "";
+
+  const allTab = document.createElement("div");
+  allTab.className = "category-tab active";
+  allTab.textContent = "全部";
+  allTab.onclick = () => filterByCategory(null, allTab);
+  container.appendChild(allTab);
+
+  config.Categories.forEach((cat) => {
+    const tab = document.createElement("div");
+    tab.className = "category-tab";
+    tab.textContent = cat.icon ? `${cat.icon} ${cat.name}` : cat.name;
+    tab.onclick = () => filterByCategory(cat.id, tab);
+    container.appendChild(tab);
+  });
+}
+
+function filterByCategory(catId, el) {
+  document
+    .querySelectorAll(".category-tab")
+    .forEach((t) => t.classList.remove("active"));
+  el.classList.add("active");
+  currentCategory = catId;
+  renderToolList();
+}
+
+function renderToolList() {
+  const container = document.getElementById("tool-list");
+  if (!container) return;
+  container.innerHTML = "";
+
+  if (currentSidebarTab === "ai-skills") {
+    renderAISkillsSidebarList(container);
+    return;
+  }
+
+  if (!config || !config.Tools) return;
+
+  let tools = config.Tools;
+  if (currentCategory) {
+    tools = tools.filter((t) => t.Category === currentCategory);
+  }
+
+  const grouped = {};
+  tools.forEach((tool) => {
+    let catName = "未分类";
+    if (config.Categories) {
+      const cat = config.Categories.find((c) => c.Id === tool.Category);
+      if (cat) catName = cat.Name;
+    }
+    if (!grouped[catName]) grouped[catName] = [];
+    grouped[catName].push(tool);
+  });
+
+  Object.keys(grouped).forEach((catName) => {
+    const group = document.createElement("div");
+    group.className = "tool-category";
+    safeInnerHTML(group, `<h3 class="category-header">${catName}</h3>`);
+
+    grouped[catName].forEach((tool) => {
+      const toolEl = document.createElement("div");
+      toolEl.className = "tool-item";
+      if (currentTool && currentTool.Id === tool.Id) {
+        toolEl.classList.add("active");
+      }
+      safeInnerHTML(toolEl, `
+        <div class="tool-info">
+          <div class="tool-name">${tool.Name}</div>
+          <div class="tool-desc">${tool.Description}</div>
+        </div>
+      `);
+      toolEl.onclick = () => selectTool(tool.Id);
+      group.appendChild(toolEl);
+    });
+
+    container.appendChild(group);
+  });
+}
+
+function renderAISkillsSidebarList(container) {
+  if (!aiSkills || aiSkills.length === 0) {
+    safeInnerHTML(container, '<div class="empty-state" style="margin-top:40px;font-size:13px;">暂无可用AI技能</div>');
+    return;
+  }
+
+  const group = document.createElement("div");
+  group.className = "tool-category";
+
+  aiSkills.forEach((skill) => {
+    const el = document.createElement("div");
+    el.className = "tool-item show-desc";
+    safeInnerHTML(el, `
+      <div class="tool-info">
+        <div class="tool-name">${skill.name}</div>
+        <div class="tool-desc">${skill.description}</div>
+      </div>
+    `);
+    el.onclick = () => selectAISkill(skill);
+    group.appendChild(el);
+  });
+
+  container.appendChild(group);
+}
+
+function selectTool(toolId) {
+  currentTool = config.Tools.find((t) => t.Id === toolId);
+  if (!currentTool) return;
+
+  document.querySelectorAll(".tool-item").forEach((el) => el.classList.remove("active"));
+  const toolList = document.getElementById("tool-list");
+  if (toolList) {
+    const items = toolList.querySelectorAll(".tool-item");
+    items.forEach((item) => {
+      if (item.querySelector(".tool-name") && item.querySelector(".tool-name").textContent === currentTool.Name) {
+        item.classList.add("active");
+      }
+    });
+  }
+
+  const container = document.getElementById("main-content");
+  
+  // 构建参数HTML
+  const paramsHTML = currentTool.Params
+    .map((param) => {
+      const label = param.Label || '';
+      const validationMessage = param.validation && param.validation.message ? param.validation.message : '';
+      return safeHTML`
+        <div class="form-group">
+          <label>${label}${param.Required ? " *" : ""}</label>
+          ${renderParamInput(param)}
+          ${validationMessage ? `<small>${validationMessage}</small>` : ""}
+        </div>
+      `;
+    })
+    .join("");
+  
+  // 使用安全函数设置innerHTML
+  safeInnerHTML(container, `
+     <div class="tool-detail">
+        <h2>${currentTool.Name}</h2>
+        <p class="tool-description">${currentTool.Description}</p>
+        <form id="tool-form">
+          ${paramsHTML}
+        <div class="form-actions">
+          <button type="submit" class="btn">执行</button>
+          <button type="button" class="btn-clear" id="clear-btn">清空</button>
+        </div>
+      </form>
+      <div id="result-area" class="result-area" style="display: none;"></div>
+    </div>
+  `);
+
+  document.getElementById("tool-form").onsubmit = async (e) => {
+    e.preventDefault();
+    await executeTool();
+  };
+
+  document.getElementById("clear-btn").onclick = () => {
+    const form = document.getElementById("tool-form");
+    if (form) form.reset();
+    const resultArea = document.getElementById("result-area");
+    if (resultArea) {
+      resultArea.style.display = "none";
+      safeInnerHTML(resultArea, "");
+    }
+    document.querySelectorAll(".radio-option").forEach((opt) => opt.classList.remove("checked"));
+    document.querySelectorAll(".radio-group input[type='radio']").forEach((r) => {
+      r.checked = false;
+    });
+  };
+
+  document.querySelectorAll(".radio-group input[type='radio']").forEach((radio) => {
+    radio.addEventListener("change", () => {
+      const group = radio.closest(".radio-group");
+      group.querySelectorAll(".radio-option").forEach((opt) => opt.classList.remove("checked"));
+      if (radio.checked) {
+        radio.closest(".radio-option").classList.add("checked");
+      }
+    });
+  });
+}
+
+function renderParamInput(param) {
+  // 使用安全HTML函数
+  const key = param.Key || '';
+  const placeholder = param.Placeholder || '';
+  const requiredAttr = param.Required ? 'required' : '';
+  const type = param.Type || 'text';
+  
+  if (type === "textarea") {
+    return safeHTML`<textarea 
+        name="${key}" 
+        placeholder="${placeholder}" 
+        ${requiredAttr}
+      ></textarea>`;
+  }
+
+  if (type === "select" && param.Options && param.Options.length > 0) {
+    const options = (param.Options || []).map((option) => {
+      if (typeof option === "string") {
+        if (option.includes(":")) {
+          const [value, label] = option.split(":").map((s) => s.trim());
+          return { value, label };
+        }
+        return { value: option, label: option };
+      }
+      const value = option.value || option;
+      const label = option.label || option.value || option;
+      return { value, label };
+    });
+
+    const radioItems = options
+      .map(
+        (opt) => safeHTML`
+        <label class="radio-option">
+          <input type="radio" name="${key}" value="${opt.value}" ${requiredAttr}>
+          <span>${opt.label}</span>
+        </label>
+      `
+      )
+      .join("");
+
+    return safeHTML`<div class="radio-group">${radioItems}</div>`;
+  }
+
+  return safeHTML`<input 
+      type="${type}" 
+      name="${key}" 
+      placeholder="${placeholder}" 
+      ${requiredAttr}
+    />`;
+}
+
+function selectAISkill(skill) {
+  const container = document.getElementById("main-content");
+  
+  // 使用安全函数设置innerHTML
+  safeInnerHTML(container, `
+    <div class="ai-skill-container">
+      <h2 class="ai-skill-title">🤖 ${skill.name}</h2>
+      <p class="ai-skill-description">${skill.description}</p>
+      
+      <div class="ai-instruction-area">
+        <textarea 
+          id="ai-instruction-input" 
+          class="ai-instruction-input" 
+          placeholder="输入执行指令，例如：同步顺丰物流轨迹，单号：SF1234567890"
+          rows="6"
+        ></textarea>
+        
+        <div class="ai-skill-actions">
+          <button id="ai-execute-btn" class="ai-skill-btn-primary">执行</button>
+          <button id="ai-clear-btn" class="ai-skill-btn-secondary">清空</button>
+        </div>
+      </div>
+      
+      <div id="ai-result-area"></div>
+    </div>
+  `);
+
+  const executeBtn = document.getElementById("ai-execute-btn");
+  const clearBtn = document.getElementById("ai-clear-btn");
+  const instructionInput = document.getElementById("ai-instruction-input");
+
+  if (executeBtn) {
+    executeBtn.addEventListener("click", executeAISkill);
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      instructionInput.value = "";
+      const resultArea = document.getElementById("ai-result-area");
+      if (resultArea) resultArea.innerHTML = "";
+    });
+  }
+}
+
+// 前端表单验证
+function validateForm(form, tool) {
+  const errors = [];
+  const formData = new FormData(form);
+  const params = {};
+  
+  // 收集参数
+  formData.forEach((value, key) => {
+    params[key] = value;
+  });
+  
+  // 验证必填字段
+  if (tool.Params) {
+    tool.Params.forEach(param => {
+      if (param.Required && (!params[param.Key] || params[param.Key].trim() === '')) {
+        errors.push(`"${param.Label || param.Key}" 是必填字段`);
+      }
+      
+      // 验证参数格式
+      if (params[param.Key] && param.validation) {
+        const value = params[param.Key].trim();
+        
+        // 正则表达式验证
+        if (param.validation.pattern) {
+          const regex = new RegExp(param.validation.pattern);
+          if (!regex.test(value)) {
+            errors.push(`"${param.Label || param.Key}" 格式无效: ${param.validation.message || '请输入有效的格式'}`);
+          }
+        }
+        
+        // 最小长度验证
+        if (param.validation.minLength && value.length < param.validation.minLength) {
+          errors.push(`"${param.Label || param.Key}" 长度不能少于 ${param.validation.minLength} 个字符`);
+        }
+        
+        // 最大长度验证
+        if (param.validation.maxLength && value.length > param.validation.maxLength) {
+          errors.push(`"${param.Label || param.Key}" 长度不能超过 ${param.validation.maxLength} 个字符`);
+        }
+        
+        // 枚举值验证
+        if (param.validation.allowedValues && param.validation.allowedValues.length > 0) {
+          if (!param.validation.allowedValues.includes(value)) {
+            errors.push(`"${param.Label || param.Key}" 必须是以下值之一: ${param.validation.allowedValues.join(', ')}`);
+          }
+        }
+      }
+      
+      // 基本安全验证
+      if (params[param.Key]) {
+        const value = params[param.Key];
+        
+        // 防止XSS
+        if (value.includes('<') || value.includes('>') || value.includes('&lt;') || value.includes('&gt;')) {
+          errors.push(`"${param.Label || param.Key}" 包含潜在的危险字符`);
+        }
+        
+        // 防止命令注入
+        const dangerousChars = [';', '|', '&', '`', '$', '(', ')', '<', '>', '\n', '\r'];
+        for (const char of dangerousChars) {
+          if (value.includes(char)) {
+            errors.push(`"${param.Label || param.Key}" 包含特殊字符 "${char}"，请移除`);
+            break;
+          }
+        }
+        
+        // 长度限制
+        if (value.length > 1024) {
+          errors.push(`"${param.Label || param.Key}" 内容过长，最大允许1024个字符`);
+        }
+      }
+    });
+  }
+  
+  return { isValid: errors.length === 0, errors, params };
+}
+
+async function executeTool() {
+  if (!currentTool) return;
+
+  const form = document.getElementById("tool-form");
+  
+  // 前端验证
+  const validation = validateForm(form, currentTool);
+  if (!validation.isValid) {
+    showError(`表单验证失败: ${validation.errors.join('; ')}`);
+    return;
+  }
+  
+  const params = validation.params;
+
+  const resultArea = document.getElementById("result-area");
+  safeInnerHTML(resultArea, `
+    <div class="result-header">
+      <h3>执行结果</h3>
+      <div class="result-actions">
+        <button onclick="copyResult()" class="btn btn-sm">复制结果</button>
+      </div>
+    </div>
+    <div class="result-content">
+      <div class="loading">执行中...</div>
+    </div>
+  `);
+  resultArea.style.display = "block";
+
+  try {
+    const res = await fetch(`${API_BASE}/api/execute`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${getAPIKey()}`,
+      },
+      body: JSON.stringify({
+        toolId: currentTool.Id,
+        params,
+      }),
+    });
+
+    const json = await res.json();
+    if (json.code === 0) {
+      displayResult(json.data);
+    } else {
+      showError(json.message || "执行失败");
+      // 如果有详细输出，将 detail 和 message 拼接作为可复制的内容
+      resultData = json.detail ? `${json.message}\n\n${json.detail}` : json.message;
+      let detailHtml = "";
+      if (json.detail) {
+        detailHtml = `<pre class="result-text">${escapeHtml(json.detail)}</pre>`;
+      }
+      safeInnerHTML(resultArea, `
+        <div class="result-header">
+          <h3>执行结果</h3>
+          <div class="result-actions">
+            <button onclick="copyResult()" class="btn btn-sm">复制结果</button>
+          </div>
+        </div>
+        <div class="result-content error">
+          <p>❌ 执行失败: ${json.message || "未知错误"}</p>
+          ${detailHtml}
+        </div>
+      `);
+    }
+  } catch (e) {
+    showError("执行失败: " + e.message);
+    safeInnerHTML(resultArea, `
+      <div class="result-header">
+        <h3>执行结果</h3>
+        <div class="result-actions">
+          <button onclick="copyResult()" class="btn btn-sm">复制结果</button>
+        </div>
+      </div>
+      <div class="result-content error">
+        <p>❌ 执行失败: ${e.message}</p>
+      </div>
+    `);
+  }
+}
+
+function displayResult(data) {
+  const resultArea = document.getElementById("result-area");
+  resultData = data;
+
+  if (typeof data === "object") {
+    data = JSON.stringify(data, null, 2);
+  }
+
+  const container = document.createElement("pre");
+  container.className = "result-text";
+  container.textContent = data;
+
+  safeInnerHTML(resultArea, `
+    <div class="result-header">
+      <h3>执行结果</h3>
+      <div class="result-actions">
+        <button onclick="copyResult()" class="btn btn-sm">复制结果</button>
+      </div>
+    </div>
+    <div class="result-content"></div>
+  `);
+  resultArea.querySelector(".result-content").appendChild(container);
+}
+
+function copyResult() {
+  if (resultData) {
+    navigator.clipboard.writeText(resultData).then(() => {
+      showStatus("已复制到剪贴板");
+    }).catch(() => {
+      showError("复制失败");
+    });
+  }
+}
+
+function showStatus(msg) {
+  const status = document.getElementById("status-bar");
+  status.textContent = msg;
+  status.classList.remove("error");
+}
+
+function showError(msg) {
+  const status = document.getElementById("status-bar");
+  status.textContent = "❌ " + msg;
+  status.classList.add("error");
+  status.dataset.error = msg;
+  status.onclick = () => {
+    if (status.dataset.error) alert(status.dataset.error);
+  };
+
+  setTimeout(() => {
+    status.textContent = "";
+    status.classList.remove("error");
+    delete status.dataset.error;
+  }, 5000);
+}
+
+function debounce(fn, ms) {
+  let timer = null;
+  return function(...args) {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn.apply(this, args), ms);
+  };
+}
+
+function debouncedRenderToolList() {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+  }
+  searchDebounceTimer = setTimeout(() => {
+    const searchInput = document.getElementById("search-input");
+    const clearBtn = document.getElementById("search-clear");
+    const term = searchInput ? searchInput.value.trim() : "";
+    if (clearBtn) {
+      clearBtn.style.display = term ? "block" : "none";
+    }
+    if (term) {
+      showSearchDropdown(term);
+    } else {
+      hideSearchDropdown();
+      renderToolList();
+    }
+  }, DEBOUNCE_MS);
+}
+
+function showSearchDropdown(term) {
+  const dropdown = document.getElementById("search-dropdown");
+  const clearBtn = document.getElementById("search-clear");
+  if (!dropdown) return;
+  if (clearBtn) clearBtn.style.display = "block";
+
+  const lterm = term.toLowerCase();
+  let html = "";
+
+  const matchedTools = (config && config.Tools)
+    ? config.Tools.filter((t) => t.Name.toLowerCase().includes(lterm) || t.Description.toLowerCase().includes(lterm))
+    : [];
+
+  const matchedSkills = (aiSkills || []).filter((s) => s.name.toLowerCase().includes(lterm) || s.description.toLowerCase().includes(lterm));
+
+  if (matchedTools.length === 0 && matchedSkills.length === 0) {
+    html = '<div class="search-result-empty">未找到匹配结果</div>';
+  } else {
+    if (matchedTools.length > 0) {
+      html += '<div class="search-result-group"><div class="search-result-group-title">工具</div>';
+      matchedTools.forEach((t) => {
+        html += `<div class="search-result-item" data-type="tool" data-id="${t.Id}">
+          <span class="result-item-name">${t.Name}</span>
+          <span class="result-item-desc">${t.Description}</span>
+        </div>`;
+      });
+      html += '</div>';
+    }
+    if (matchedSkills.length > 0) {
+      html += '<div class="search-result-group"><div class="search-result-group-title">AI技能</div>';
+      matchedSkills.forEach((s) => {
+        html += `<div class="search-result-item" data-type="skill" data-name="${s.name}">
+          <span class="result-item-name">${s.name}</span>
+          <span class="result-item-desc">${s.description}</span>
+        </div>`;
+      });
+      html += '</div>';
+    }
+  }
+
+  safeInnerHTML(dropdown, html);
+  dropdown.classList.add("visible");
+
+  dropdown.querySelectorAll(".search-result-item").forEach((item) => {
+    item.addEventListener("click", () => {
+      const type = item.dataset.type;
+      if (type === "tool") {
+        switchToTab("tools");
+        selectTool(item.dataset.id);
+      } else if (type === "skill") {
+        const skill = aiSkills.find((s) => s.name === item.dataset.name);
+        if (skill) {
+          switchToTab("ai-skills");
+          selectAISkill(skill);
+        }
+      }
+      hideSearchDropdown();
+      const searchInput = document.getElementById("search-input");
+      if (searchInput) searchInput.value = "";
+      const clearBtn = document.getElementById("search-clear");
+      if (clearBtn) clearBtn.style.display = "none";
+    });
+  });
+}
+
+function hideSearchDropdown() {
+  const dropdown = document.getElementById("search-dropdown");
+  if (dropdown) {
+    dropdown.classList.remove("visible");
+    dropdown.innerHTML = "";
+  }
+}
+
+function switchToTab(tabName) {
+  currentSidebarTab = tabName;
+  document.querySelectorAll(".sidebar-tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.tab === tabName);
+  });
+  renderToolList();
+}
+
+window.addEventListener('beforeunload', () => {
+  localStorage.removeItem('ashen_results');
+  localStorage.removeItem('ashen_history');
+  resultData = null;
+});
+
+function hideLoadingScreen() {
+  const loadingEl = document.getElementById('loading-screen');
+  if (loadingEl) {
+    loadingEl.style.opacity = '0';
+    setTimeout(() => {
+      loadingEl.style.display = 'none';
+    }, 800);
+  }
+}
+
+// AI技能相关功能
+let aiSkills = [];
+let isAIMode = false;
+
+function renderEmptyState(hint) {
+  const hintText = hint || "请从左侧选择工具";
+  return safeHTML`
+    <div class="empty-state">
+      <div class="empty-icon">🕯️</div>
+      <div>${hintText}</div>
+      <div class="empty-hint">选择工具后将在此处展示详情</div>
+    </div>
+  `;
+}
+
+function initAISkill() {
+  loadAISkills();
+
+  document.querySelectorAll(".sidebar-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll(".sidebar-tab").forEach((t) => t.classList.remove("active"));
+      tab.classList.add("active");
+      currentSidebarTab = tab.dataset.tab;
+      renderToolList();
+      if (currentSidebarTab === "tools") {
+        const mainContent = document.getElementById("main-content");
+        if (mainContent && !currentTool) {
+          mainContent.innerHTML = renderEmptyState();
+        }
+      } else {
+        const mainContent = document.getElementById("main-content");
+        if (mainContent) {
+          mainContent.innerHTML = renderEmptyState("请从左侧选择AI技能");
+        }
+      }
+    });
+  });
+}
+
+function toggleAIMode() {
+  // 保留兼容，实际逻辑已由Tab切换替代
+}
+
+// 加载AI技能列表
+async function loadAISkills() {
+  try {
+    const apiKey = getAPIKey();
+    const res = await fetch(`${API_BASE}/api/ai/skills`, {
+      headers: {
+        'Authorization': `Bearer ${apiKey}`
+      }
+    });
+    
+    if (res.ok) {
+      const json = await res.json();
+      if (json.code === 0) {
+        aiSkills = json.data;
+        showStatus(`已加载 ${aiSkills.length} 个AI技能`);
+        if (currentSidebarTab === "ai-skills") {
+          renderToolList();
+        }
+      } else {
+        showError(`加载技能列表失败: ${json.message}`);
+      }
+    } else {
+      showError(`加载技能列表失败: HTTP ${res.status}`);
+    }
+  } catch (e) {
+    showError(`加载技能列表失败: ${e.message}`);
+  }
+}
+
+// 获取API Key
+function getAPIKey() {
+  // 优先级1: window.__ENV__（由后端注入）
+  if (window.__ENV__ && window.__ENV__.API_KEY) {
+    return window.__ENV__.API_KEY;
+  }
+  
+  // 优先级2: sessionStorage（用户输入）
+  if (typeof sessionStorage !== 'undefined') {
+    const storedKey = sessionStorage.getItem('API_KEY');
+    if (storedKey) {
+      return storedKey;
+    }
+  }
+  
+  // 优先级3: 全局配置管理器
+  if (window.ConfigManager && window.ConfigManager.get('API_KEY')) {
+    return window.ConfigManager.get('API_KEY');
+  }
+  
+  // 没有找到API_KEY，显示错误并返回空字符串
+  console.error('错误：API_KEY未配置。请检查.env文件或通过界面输入。');
+  
+  // 触发配置加载完成事件，如果没有API_KEY会显示输入框
+  if (window.ConfigManager) {
+    window.ConfigManager.validateConfig();
+  }
+  
+  return '';
+}
+
+function renderAISkillInterface() {
+  // 已由Tab切换模式替代，保留空函数兼容
+}
+
+function renderAISkillsList() {
+  // 已由renderAISkillsSidebarList替代，保留空函数兼容
+}
+
+// 执行AI技能
+async function executeAISkill() {
+  const instructionInput = document.getElementById('ai-instruction-input');
+  const executeBtn = document.getElementById('ai-execute-btn');
+  const resultArea = document.getElementById('ai-result-area');
+  
+  if (!instructionInput || !executeBtn || !resultArea) return;
+  
+  const instruction = instructionInput.value.trim();
+  if (!instruction) {
+    showError('请输入指令');
+    return;
+  }
+  
+  // AI指令验证
+  if (instruction.length < 5) {
+    showError('指令太短，请输入至少5个字符');
+    return;
+  }
+  
+  if (instruction.length > 1000) {
+    showError('指令太长，最多允许1000个字符');
+    return;
+  }
+  
+  // 安全验证：防止注入攻击
+  const dangerousPatterns = [
+    /<script\b[^>]*>/i,
+    /<\/script>/i,
+    /on\w+\s*=/i,
+    /javascript:/i,
+    /data:/i,
+    /vbscript:/i,
+    /expression\s*\(/i,
+    /eval\s*\(/i
+  ];
+  
+  for (const pattern of dangerousPatterns) {
+    if (pattern.test(instruction)) {
+      showError('指令包含潜在的危险内容，请修改后重试');
+      return;
+    }
+  }
+  
+  // 检查特殊字符
+  const dangerousChars = [';', '|', '&', '`', '$', '(', ')', '<', '>', '\n', '\r'];
+  for (const char of dangerousChars) {
+    if (instruction.includes(char)) {
+      showError(`指令包含特殊字符 "${char}"，请移除后重试`);
+      return;
+    }
+  }
+  
+  // 禁用按钮并显示加载状态
+  executeBtn.disabled = true;
+  executeBtn.textContent = '执行中...';
+  
+  // 显示加载状态
+  resultArea.innerHTML = `
+    <div class="ai-loading">
+      <div class="ai-loading-spinner"></div>
+      <div class="ai-loading-text">AI正在分析指令并匹配技能...</div>
+    </div>
+  `;
+  
+  try {
+    const res = await fetch(`${API_BASE}/api/ai/skill`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${getAPIKey()}`
+      },
+      body: JSON.stringify({
+        instruction: instruction
+      })
+    });
+    
+    const json = await res.json();
+    
+    if (json.code === 0) {
+      // 显示成功结果
+      const data = json.data;
+      safeInnerHTML(resultArea, `
+        <div class="ai-result-container">
+          <div class="ai-result-header">
+            <h3 class="ai-result-title">✅ 执行成功</h3>
+            <button onclick="copyAIResult()" class="ai-skill-btn-secondary">复制结果</button>
+          </div>
+          <div class="ai-result-meta">
+            <div class="ai-result-meta-item">
+              <span class="ai-result-meta-label">匹配技能:</span> ${data.skill}
+            </div>
+            <div class="ai-result-meta-item">
+              <span class="ai-result-meta-label">参数:</span> ${JSON.stringify(data.params, null, 2)}
+            </div>
+          </div>
+          <div class="ai-result-content">${data.result}</div>
+        </div>
+      `);
+      
+      // 存储结果用于复制
+      window.aiResultData = data.result;
+    } else {
+      // 显示错误
+      safeInnerHTML(resultArea, `
+        <div class="ai-error">
+          ❌ ${json.message || '执行失败'}
+        </div>
+      `);
+    }
+  } catch (e) {
+    safeInnerHTML(resultArea, `
+      <div class="ai-error">
+        ❌ 请求失败: ${e.message}
+      </div>
+    `);
+  } finally {
+    // 恢复按钮状态
+    executeBtn.disabled = false;
+    executeBtn.textContent = '执行';
+  }
+}
+
+// 复制AI结果
+function copyAIResult() {
+  if (window.aiResultData) {
+    navigator.clipboard.writeText(window.aiResultData).then(() => {
+      showStatus('已复制到剪贴板');
+    }).catch(() => {
+      showError('复制失败');
+    });
+  }
+}
+
+// HTML转义 - 更安全的版本
+function escapeHtml(text) {
+  if (text === null || text === undefined) {
+    return '';
+  }
+  
+  const str = String(text);
+  const div = document.createElement('div');
+  div.textContent = str;
+  
+  // 额外处理一些特殊字符
+  let escaped = div.innerHTML;
+  // 替换可能被误解的字符
+  escaped = escaped.replace(/`/g, '&#96;');
+  escaped = escaped.replace(/\\/g, '&#92;');
+  
+  return escaped;
+}
+
+// 增强的HTML清理函数
+function sanitizeHtml(html) {
+  if (!html) return '';
+  
+  // 创建临时元素
+  const temp = document.createElement('div');
+  temp.innerHTML = html;
+  
+  // 移除危险的属性和标签
+  const dangerousTags = ['script', 'iframe', 'object', 'embed', 'link', 'meta'];
+  const dangerousAttrs = ['onclick', 'onload', 'onerror', 'onmouseover', 'href', 'src', 'style'];
+  
+  dangerousTags.forEach(tag => {
+    const elements = temp.querySelectorAll(tag);
+    elements.forEach(el => el.remove());
+  });
+  
+  // 遍历所有元素，移除危险属性
+  const allElements = temp.querySelectorAll('*');
+  allElements.forEach(el => {
+    dangerousAttrs.forEach(attr => {
+      if (el.hasAttribute(attr)) {
+        el.removeAttribute(attr);
+      }
+    });
+    
+    // 移除javascript:协议
+    const attrs = el.attributes;
+    for (let i = attrs.length - 1; i >= 0; i--) {
+      const attr = attrs[i];
+      if (attr.value && attr.value.toLowerCase().startsWith('javascript:')) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  });
+  
+  return temp.innerHTML;
+}
+
+// 安全地设置innerHTML，自动转义所有${}插值并进行HTML清理
+function safeInnerHTML(element, strings, ...values) {
+  const escapedValues = values.map(value => {
+    if (typeof value === 'string') {
+      return escapeHtml(value);
+    } else if (value === null || value === undefined) {
+      return '';
+    } else if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value);
+    } else if (typeof value === 'object') {
+      try {
+        return escapeHtml(JSON.stringify(value));
+      } catch {
+        return '[Object]';
+      }
+    }
+    return escapeHtml(String(value));
+  });
+  
+  let result = '';
+  for (let i = 0; i < strings.length; i++) {
+    result += strings[i];
+    if (i < escapedValues.length) {
+      result += escapedValues[i];
+    }
+  }
+  
+  // 额外的HTML清理
+  const sanitized = sanitizeHtml(result);
+  element.innerHTML = sanitized;
+}
+
+// 安全地创建HTML字符串（用于返回HTML字符串的场景）
+function safeHTML(strings, ...values) {
+  const escapedValues = values.map(value => {
+    if (typeof value === 'string') {
+      return escapeHtml(value);
+    } else if (value === null || value === undefined) {
+      return '';
+    } else if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value);
+    } else if (typeof value === 'object') {
+      try {
+        return escapeHtml(JSON.stringify(value));
+      } catch {
+        return '[Object]';
+      }
+    }
+    return escapeHtml(String(value));
+  });
+  
+  let result = '';
+  for (let i = 0; i < strings.length; i++) {
+    result += strings[i];
+    if (i < escapedValues.length) {
+      result += escapedValues[i];
+    }
+  }
+  
+  return result;
+}
+
+async function init() {
+  await showLoadingSequence();
+  hideLoadingScreen();
+  await showWelcome();
+  
+  // 等待配置管理器初始化
+  try {
+    if (window.ConfigManager) {
+      await window.ConfigManager.init();
+    }
+  } catch (error) {
+    console.error('配置管理器初始化失败:', error);
+  }
+  
+  await loadConfig();
+  hideWelcome();
+  showApp();
+  
+  initAISkill();
+  
+  const mainContent = document.getElementById("main-content");
+  if (mainContent) {
+    mainContent.innerHTML = renderEmptyState();
+  }
+  
+  setTimeout(() => {
+    const searchInput = document.getElementById("search-input");
+    const searchClear = document.getElementById("search-clear");
+    if (searchInput) {
+      searchInput.addEventListener("input", debouncedRenderToolList);
+      searchInput.addEventListener("focus", () => {
+        if (searchInput.value.trim()) showSearchDropdown(searchInput.value.trim());
+      });
+    }
+    if (searchClear) {
+      searchClear.addEventListener("click", () => {
+        searchInput.value = "";
+        searchClear.style.display = "none";
+        hideSearchDropdown();
+        renderToolList();
+      });
+    }
+    document.addEventListener("click", (e) => {
+      const searchBox = document.querySelector(".search-box");
+      if (searchBox && !searchBox.contains(e.target)) {
+        hideSearchDropdown();
+      }
+    });
+  }, 100);
+}
+
+init();

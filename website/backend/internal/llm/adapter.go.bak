@@ -1,0 +1,99 @@
+package llm
+
+import (
+	"ashen-protocol/website/backend/internal/interfaces"
+	"context"
+)
+
+// ClientAdapter LLM客户端适配器
+type ClientAdapter struct {
+	client *Client
+}
+
+// NewClientAdapter 创建LLM客户端适配器
+func NewClientAdapter(apiKey, apiBase, model string) *ClientAdapter {
+	client := NewClient(apiKey, apiBase, model)
+	return &ClientAdapter{client: client}
+}
+
+// NewClientAdapterFromEnv 从环境变量创建LLM客户端适配器
+func NewClientAdapterFromEnv() (*ClientAdapter, error) {
+	client, err := NewClientFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	return &ClientAdapter{client: client}, nil
+}
+
+// ChatCompletion 聊天完成接口实现
+func (a *ClientAdapter) ChatCompletion(ctx context.Context, messages []interfaces.Message) (*interfaces.ChatResponse, error) {
+	// 转换消息类型
+	internalMessages := make([]Message, len(messages))
+	for i, msg := range messages {
+		internalMessages[i] = Message{
+			Role:    msg.Role,
+			Content: msg.Content,
+		}
+	}
+	
+	response, err := a.client.chatCompletion(ctx, internalMessages)
+	if err != nil {
+		return nil, err
+	}
+	
+	// 转换响应类型
+	result := &interfaces.ChatResponse{
+		ID:      response.ID,
+		Object:  response.Object,
+		Created: response.Created,
+		Model:   response.Model,
+		Usage: interfaces.Usage{
+			PromptTokens:     response.Usage.PromptTokens,
+			CompletionTokens: response.Usage.CompletionTokens,
+			TotalTokens:      response.Usage.TotalTokens,
+		},
+	}
+	
+	if len(response.Choices) > 0 {
+		result.Choices = make([]interfaces.Choice, len(response.Choices))
+		for i, choice := range response.Choices {
+			result.Choices[i] = interfaces.Choice{
+				Message: interfaces.Message{
+					Role:    choice.Message.Role,
+					Content: choice.Message.Content,
+				},
+			}
+		}
+	}
+	
+	return result, nil
+}
+
+// GetModel 获取模型名称
+func (a *ClientAdapter) GetModel() string {
+	return a.client.Model()
+}
+
+// MatchSkill 匹配技能（向后兼容）
+func (a *ClientAdapter) MatchSkill(ctx context.Context, instruction string, skillsPrompt string) (*interfaces.SkillMatch, error) {
+	// 这里需要调用client的MatchSkill方法
+	// 但由于原Client没有暴露这个方法，暂时返回nil
+	return nil, nil
+}
+
+// ConvertMessage 转换消息类型
+func ConvertMessage(msg interfaces.Message) Message {
+	return Message{
+		Role:    msg.Role,
+		Content: msg.Content,
+	}
+}
+
+// ConvertMessages 转换消息列表
+func ConvertMessages(messages []interfaces.Message) []Message {
+	result := make([]Message, len(messages))
+	for i, msg := range messages {
+		result[i] = ConvertMessage(msg)
+	}
+	return result
+}

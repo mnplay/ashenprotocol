@@ -1,0 +1,49 @@
+# Binaries
+dist/
+*.exe
+web
+ashen-protocol
+
+# Dependencies
+vendor/
+
+# IDE
+.idea/
+.vscode/
+.arts/
+*.swp
+*.swo
+.codearts/
+.codebuddy/
+
+#code-context mcp
+start-mcp.sh
+code-context-mcp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Logs
+*.log
+
+# Build
+build/
+
+# Python
+modules/.venv/
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+
+# CodeArts Doer cache
+.codeartsdoer/
+.code-context-index-state.json
+ashen-run.pid
+opencode.json

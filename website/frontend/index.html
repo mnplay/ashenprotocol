@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>灰烬协议 | Ashen-Protocol</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="loading-screen" id="loading-screen">
+    <div class="loading-text" id="loading-text">熵值收敛中...</div>
+  </div>
+
+  <div class="welcome-screen" id="welcome-screen">
+    <div class="welcome-title">Ashen-Protocol</div>
+    <div class="welcome-subtitle">
+      万物终将燃尽，唯有真相永存。<br>
+      欢迎回来，余烬守望者。<br>
+      逻辑回路已冰封，指令集随时待命。请指引你的最后一道微光。
+    </div>
+  </div>
+
+  <div class="app-container" id="app-container" style="display: none;">
+    <div class="banner">
+      <div class="banner-title">🕯️ 灰烬协议</div>
+      <div class="banner-bar">
+        <div class="category-tabs" id="category-tabs"></div>
+        <div class="search-box">
+          <input type="text" class="search-input" id="search-input" placeholder="搜索工具或AI技能..." autocomplete="off">
+          <button class="search-clear" id="search-clear" style="display:none;">&times;</button>
+          <div class="search-dropdown" id="search-dropdown"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-tabs">
+          <button class="sidebar-tab active" data-tab="tools">工具</button>
+          <button class="sidebar-tab" data-tab="ai-skills">AI技能</button>
+        </div>
+      </div>
+      <div class="tool-list" id="tool-list"></div>
+    </div>
+
+    <div class="main-content" id="main-content">
+      <div class="empty-state">请从左侧选择工具</div>
+    </div>
+  </div>
+
+  <div class="status-bar" id="status-bar"></div>
+
+  <!-- 主应用脚本（ES模块） -->
+  <script type="module" src="/js/app.js?v=20250107e"></script>
+</body>
+</html>
